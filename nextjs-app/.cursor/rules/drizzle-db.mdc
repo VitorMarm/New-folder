@@ -1,0 +1,140 @@
+---
+alwaysApply: true
+description: Regras para interações com banco de dados usando Drizzle ORM
+---
+
+# Regras para Interações com Banco de Dados - Drizzle ORM
+
+Este projeto utiliza **Drizzle ORM** para todas as interações com o banco de dados PostgreSQL.
+
+## Schema Obrigatório
+
+**SEMPRE** use o schema definido em [src/db/schema.ts](mdc:src/db/schema.ts) para todas as operações de banco de dados.
+
+### Tabelas Disponíveis
+
+1. **habitPlansTable** - Planos de hábitos dos usuários
+   - `id`: uuid (primary key)
+   - `userId`: varchar(255) - ID do usuário do Clerk
+   - `title`: varchar(255) - Título do plano
+   - `description`: text - Descrição opcional
+   - `isActive`: boolean (default: true)
+   - `createdAt`, `updatedAt`: timestamp
+
+2. **habitsTable** - Hábitos individuais
+   - `id`: uuid (primary key)
+   - `planId`: uuid (foreign key → habitPlansTable.id, cascade delete)
+   - `title`: varchar(255) - Nome do hábito
+   - `description`: text - Descrição opcional
+   - `color`: varchar(7) (default: "#3b82f6") - Cor hex
+   - `isActive`: boolean (default: true)
+   - `createdAt`, `updatedAt`: timestamp
+
+3. **tasksTable** - Tarefas diárias
+   - `id`: uuid (primary key)
+   - `habitId`: uuid (foreign key → habitsTable.id, cascade delete)
+   - `title`: varchar(255) - Nome da tarefa
+   - `description`: text - Descrição opcional
+   - `targetValue`: integer (default: 1) - Meta da tarefa
+   - `unit`: varchar(50) (default: "vezes") - Unidade de medida
+   - `isActive`: boolean (default: true)
+   - `createdAt`, `updatedAt`: timestamp
+
+4. **taskCompletionsTable** - Conclusões de tarefas
+   - `id`: uuid (primary key)
+   - `taskId`: uuid (foreign key → tasksTable.id, cascade delete)
+   - `userId`: varchar(255) - ID do usuário do Clerk
+   - `completedValue`: integer - Valor completado
+   - `completedAt`: timestamp - Data/hora da conclusão
+   - `notes`: text - Notas opcionais
+   - `date`: varchar(10) - Data no formato YYYY-MM-DD
+
+## Diretrizes Obrigatórias
+
+### 1. Importações Corretas
+```typescript
+// SEMPRE importe as tabelas do schema
+import { habitPlansTable, habitsTable, tasksTable, taskCompletionsTable } from '@/db/schema'
+import { db } from '@/db'
+```
+
+### 2. Conexão com Database
+- **SEMPRE** use a conexão definida em [src/db/index.ts](mdc:src/db/index.ts)
+- **NUNCA** crie conexões diretas com o banco de dados
+
+### 3. Queries Drizzle
+**SEMPRE** use a sintaxe do Drizzle ORM para queries:
+
+```typescript
+// SELECT
+const plans = await db.select().from(habitPlansTable).where(eq(habitPlansTable.userId, userId))
+
+// INSERT
+const newPlan = await db.insert(habitPlansTable).values({
+  userId,
+  title,
+  description
+}).returning()
+
+// UPDATE
+await db.update(habitPlansTable)
+  .set({ title: newTitle, updatedAt: new Date() })
+  .where(eq(habitPlansTable.id, planId))
+
+// DELETE
+await db.delete(habitPlansTable).where(eq(habitPlansTable.id, planId))
+```
+
+### 4. Relacionamentos
+**SEMPRE** respeite os relacionamentos definidos:
+- habitPlansTable ← habitsTable (planId)
+- habitsTable ← tasksTable (habitId)
+- tasksTable ← taskCompletionsTable (taskId)
+
+### 5. Validações Obrigatórias
+- **userId**: sempre validar com Clerk auth
+- **Cascade deletes**: não precisam ser implementados manualmente (já definidos no schema)
+- **Timestamps**: `updatedAt` deve ser atualizado manualmente em updates
+- **isActive**: usar para soft deletes ao invés de deletar registros
+
+### 6. Proibições Absolutas
+- ❌ **NUNCA** use SQL raw sem extrema necessidade
+- ❌ **NUNCA** ignore os tipos definidos no schema
+- ❌ **NUNCA** crie tabelas ou campos que não estão no schema
+- ❌ **NUNCA** faça queries diretas sem usar as importações do schema
+
+### 7. API Routes
+Em todas as API routes ([src/app/api](mdc:src/app/api)):
+- **SEMPRE** valide autenticação do usuário
+- **SEMPRE** use try/catch para tratamento de erros
+- **SEMPRE** retorne responses padronizados
+
+### Exemplo de API Route Completa
+```typescript
+import { auth } from '@clerk/nextjs/server'
+import { db } from '@/db'
+import { habitPlansTable } from '@/db/schema'
+import { eq } from 'drizzle-orm'
+
+export async function GET() {
+  try {
+    const { userId } = await auth()
+    if (!userId) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const plans = await db.select()
+      .from(habitPlansTable)
+      .where(eq(habitPlansTable.userId, userId))
+
+    return Response.json(plans)
+  } catch (error) {
+    return Response.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
+```
+
+## Migrations
+- **SEMPRE** use `drizzle-kit generate` para criar migrations
+- **SEMPRE** revise migrations antes de aplicar
+- Migrations estão em [drizzle/](mdc:drizzle/)

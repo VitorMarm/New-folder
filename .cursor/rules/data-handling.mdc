@@ -1,0 +1,341 @@
+---
+alwaysApply: true
+---
+
+# Regras de Manipulação de Dados - Server Components e Server Actions
+
+Este projeto segue padrões rigorosos para manipulação de dados utilizando Next.js App Router.
+
+## 1. Recuperação de Dados - Server Components OBRIGATÓRIO
+
+**TODA** recuperação de dados DEVE ser feita via Server Components:
+
+### ✅ Padrão Correto
+```typescript
+// app/dashboard/page.tsx - Server Component
+import { auth } from '@clerk/nextjs/server'
+import { db } from '@/db'
+import { habitPlansTable } from '@/db/schema'
+import { eq } from 'drizzle-orm'
+
+export default async function DashboardPage() {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    redirect('/sign-in')
+  }
+
+  // ✅ CORRETO - Dados recuperados no servidor
+  const plans = await db.select()
+    .from(habitPlansTable)
+    .where(eq(habitPlansTable.userId, userId))
+
+  return (
+    <div>
+      <PlansList plans={plans} />
+    </div>
+  )
+}
+```
+
+### ❌ Padrões PROIBIDOS
+```typescript
+// ❌ ERRADO - useEffect para buscar dados
+"use client"
+import { useEffect, useState } from 'react'
+
+export default function DashboardPage() {
+  const [plans, setPlans] = useState([])
+  
+  useEffect(() => {
+    // ❌ NUNCA fazer isto
+    fetch('/api/plans').then(res => res.json()).then(setPlans)
+  }, [])
+}
+
+// ❌ ERRADO - React Query/SWR no cliente para dados iniciais
+"use client"
+import useSWR from 'swr'
+
+export default function DashboardPage() {
+  // ❌ NUNCA fazer isto para carregamento inicial
+  const { data: plans } = useSWR('/api/plans', fetcher)
+}
+```
+
+## 2. Mutações de Dados - Server Actions OBRIGATÓRIO
+
+**TODA** operação de criação, atualização ou deleção DEVE usar Server Actions:
+
+### ✅ Padrão Correto - Server Actions
+```typescript
+// lib/actions/plan-actions.ts
+import { auth } from '@clerk/nextjs/server'
+import { db } from '@/db'
+import { habitPlansTable } from '@/db/schema'
+import { eq, and } from 'drizzle-orm'
+import { revalidatePath } from 'next/cache'
+import { z } from 'zod'
+
+// Schema Zod obrigatório
+const createPlanSchema = z.object({
+  title: z.string().min(1, 'Título é obrigatório').max(255),
+  description: z.string().optional()
+})
+
+export type CreatePlanInput = z.infer<typeof createPlanSchema>
+
+export async function createPlan(input: CreatePlanInput) {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    throw new Error('Não autorizado')
+  }
+
+  // ✅ OBRIGATÓRIO - Validação com Zod
+  const validatedInput = createPlanSchema.parse(input)
+
+  const newPlan = await db.insert(habitPlansTable).values({
+    userId,
+    title: validatedInput.title,
+    description: validatedInput.description
+  }).returning()
+
+  revalidatePath('/dashboard')
+  return newPlan[0]
+}
+
+const updatePlanSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().min(1).max(255).optional(),
+  description: z.string().optional(),
+  isActive: z.boolean().optional()
+})
+
+export type UpdatePlanInput = z.infer<typeof updatePlanSchema>
+
+export async function updatePlan(input: UpdatePlanInput) {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    throw new Error('Não autorizado')
+  }
+
+  // ✅ OBRIGATÓRIO - Validação com Zod
+  const validatedInput = updatePlanSchema.parse(input)
+
+  // Verificar propriedade
+  const existingPlan = await db.select()
+    .from(habitPlansTable)
+    .where(and(
+      eq(habitPlansTable.id, validatedInput.id),
+      eq(habitPlansTable.userId, userId)
+    ))
+    .limit(1)
+
+  if (existingPlan.length === 0) {
+    throw new Error('Plano não encontrado')
+  }
+
+  const updatedPlan = await db.update(habitPlansTable)
+    .set({ 
+      ...validatedInput,
+      updatedAt: new Date() 
+    })
+    .where(and(
+      eq(habitPlansTable.id, validatedInput.id),
+      eq(habitPlansTable.userId, userId)
+    ))
+    .returning()
+
+  revalidatePath('/dashboard')
+  return updatedPlan[0]
+}
+```
+
+### ✅ Uso em Componentes Cliente
+```typescript
+// components/CreatePlanForm.tsx
+"use client"
+import { useState } from 'react'
+import { createPlan, type CreatePlanInput } from '@/lib/actions/plan-actions'
+
+export default function CreatePlanForm() {
+  const [isLoading, setIsLoading] = useState(false)
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setIsLoading(true)
+
+    const formData = new FormData(event.currentTarget)
+    
+    // ✅ CORRETO - Objeto tipado, não FormData
+    const input: CreatePlanInput = {
+      title: formData.get('title') as string,
+      description: formData.get('description') as string || undefined
+    }
+
+    try {
+      await createPlan(input)
+      // Reset form, show success, etc.
+    } catch (error) {
+      // Handle error
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input name="title" required />
+      <textarea name="description" />
+      <button type="submit" disabled={isLoading}>
+        Criar Plano
+      </button>
+    </form>
+  )
+}
+```
+
+### ❌ Padrões PROIBIDOS
+```typescript
+// ❌ ERRADO - Usar API routes para mutações
+async function handleSubmit() {
+  // ❌ NUNCA fazer isto
+  const response = await fetch('/api/plans', {
+    method: 'POST',
+    body: JSON.stringify({ title, description })
+  })
+}
+
+// ❌ ERRADO - Usar FormData como tipo
+export async function createPlan(formData: FormData) {  // ❌ PROIBIDO
+  const title = formData.get('title')  // ❌ Sem tipagem
+}
+
+// ❌ ERRADO - Não validar com Zod
+export async function createPlan(input: any) {  // ❌ PROIBIDO
+  // Sem validação Zod
+  await db.insert(habitPlansTable).values(input)
+}
+```
+
+## 3. Validação de Dados - Zod OBRIGATÓRIO
+
+**TODA** validação de dados DEVE usar Zod:
+
+### ✅ Padrões Obrigatórios
+```typescript
+import { z } from 'zod'
+
+// ✅ SEMPRE definir schemas Zod
+const taskSchema = z.object({
+  title: z.string().min(1, 'Título obrigatório').max(255),
+  description: z.string().optional(),
+  targetValue: z.number().int().positive().default(1),
+  unit: z.string().max(50).default('vezes')
+})
+
+// ✅ SEMPRE exportar tipos TypeScript
+export type TaskInput = z.infer<typeof taskSchema>
+
+// ✅ SEMPRE validar em Server Actions
+export async function createTask(input: TaskInput) {
+  // Validação obrigatória
+  const validatedInput = taskSchema.parse(input)
+  
+  // Resto da lógica...
+}
+```
+
+### ❌ Validações PROIBIDAS
+```typescript
+// ❌ ERRADO - Sem validação
+export async function createTask(input: any) {  // ❌ Sem tipo
+  // ❌ Sem validação Zod
+  await db.insert(tasksTable).values(input)
+}
+
+// ❌ ERRADO - Validação manual
+export async function createTask(input: unknown) {
+  // ❌ Validação manual não é aceita
+  if (typeof input !== 'object' || !input) {
+    throw new Error('Input inválido')
+  }
+}
+```
+
+## 4. Estrutura Obrigatória de Arquivos
+
+### Server Actions
+- **Local**: `lib/actions/`
+- **Nomenclatura**: `entity-actions.ts` (ex: `plan-actions.ts`, `habit-actions.ts`)
+- **Exportar**: schemas Zod, tipos TypeScript e funções de ação
+
+### Schemas Zod
+- **Definir** no mesmo arquivo da Server Action ou em `lib/validations/`
+- **Sempre exportar** tipos TypeScript derivados
+
+### Server Components  
+- **Local**: `app/` (seguindo App Router)
+- **Responsabilidade**: Buscar dados e renderizar UI inicial
+
+## 5. Tratamento de Erros
+
+```typescript
+// ✅ SEMPRE tratar erros adequadamente
+export async function createPlan(input: CreatePlanInput) {
+  try {
+    const { userId } = await auth()
+    if (!userId) {
+      throw new Error('Não autorizado')
+    }
+
+    const validatedInput = createPlanSchema.parse(input)
+    // ... lógica de criação
+    
+  } catch (error) {
+    // Log do erro
+    console.error('Erro ao criar plano:', error)
+    
+    if (error instanceof z.ZodError) {
+      throw new Error('Dados inválidos: ' + error.errors.map(e => e.message).join(', '))
+    }
+    
+    throw error
+  }
+}
+```
+
+## 6. Revalidação de Cache
+
+**SEMPRE** usar `revalidatePath()` ou `revalidateTag()` após mutações:
+
+```typescript
+import { revalidatePath } from 'next/cache'
+
+export async function createPlan(input: CreatePlanInput) {
+  // ... lógica de criação
+  
+  // ✅ OBRIGATÓRIO - Revalidar cache
+  revalidatePath('/dashboard')
+  revalidatePath('/plans')
+  
+  return newPlan
+}
+```
+
+## Resumo das Regras OBRIGATÓRIAS
+
+1. ✅ **Data Retrieval**: Sempre Server Components
+2. ✅ **Mutations**: Sempre Server Actions  
+3. ✅ **Validation**: Sempre Zod schemas
+4. ✅ **Types**: Sempre TypeScript tipado (não FormData)
+5. ✅ **Error Handling**: Sempre try/catch com logs
+6. ✅ **Cache**: Sempre revalidar após mutações
+7. ❌ **Proibido**: API routes para mutações
+8. ❌ **Proibido**: useEffect para dados iniciais
+9. ❌ **Proibido**: FormData como tipo de parâmetro
+10. ❌ **Proibido**: Dados sem validação Zod
+
+**Essas regras são CRÍTICAS para manter a arquitetura consistente e performática.**

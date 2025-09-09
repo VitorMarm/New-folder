@@ -1,0 +1,236 @@
+---
+alwaysApply: true
+description: "Regras críticas de segurança para autenticação Clerk - usuários só podem acessar seus próprios dados"
+---
+
+# Regras de Segurança - Autenticação Clerk
+
+Este projeto utiliza **Clerk** para autenticação. É **CRÍTICO** que usuários só possam acessar seus próprios dados.
+
+## Regras Obrigatórias de Segurança
+
+### 1. Autenticação Obrigatória em API Routes
+
+**TODA** API route deve verificar autenticação:
+
+```typescript
+import { auth } from '@clerk/nextjs/server'
+
+export async function GET() {
+  const { userId } = await auth()
+  
+  // OBRIGATÓRIO: Sempre verificar se userId existe
+  if (!userId) {
+    return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  
+  // Resto da lógica...
+}
+```
+
+### 2. Filtros de Dados por userId
+
+**SEMPRE** filtrar dados pelo `userId` do Clerk:
+
+```typescript
+// ✅ CORRETO - Filtra por userId
+const userPlans = await db.select()
+  .from(habitPlansTable)
+  .where(eq(habitPlansTable.userId, userId))
+
+// ❌ ERRADO - Retorna dados de todos os usuários  
+const allPlans = await db.select().from(habitPlansTable)
+```
+
+### 3. Validações Obrigatórias
+
+#### Em todas as operações de banco de dados:
+- **CREATE**: Sempre definir `userId` do usuário autenticado
+- **READ**: Sempre filtrar por `userId` 
+- **UPDATE**: Verificar se o registro pertence ao usuário
+- **DELETE**: Verificar se o registro pertence ao usuário
+
+#### Exemplo de verificação de propriedade:
+```typescript
+// Antes de atualizar/deletar, verificar se pertence ao usuário
+const existingPlan = await db.select()
+  .from(habitPlansTable)
+  .where(and(
+    eq(habitPlansTable.id, planId),
+    eq(habitPlansTable.userId, userId)
+  ))
+  .limit(1)
+
+if (existingPlan.length === 0) {
+  return Response.json({ error: 'Not found' }, { status: 404 })
+}
+```
+
+### 4. Middleware de Proteção
+
+O [middleware.ts](mdc:src/middleware.ts) deve proteger rotas sensíveis:
+
+```typescript
+import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
+
+const isProtectedRoute = createRouteMatcher([
+  '/api/(.*)',  // Todas as API routes
+  '/dashboard(.*)',
+  '/plans(.*)'
+])
+
+export default clerkMiddleware((auth, req) => {
+  if (isProtectedRoute(req)) auth().protect()
+})
+```
+
+### 5. Componentes do Cliente
+
+Em componentes React, usar hooks do Clerk:
+
+```typescript
+import { useUser } from '@clerk/nextjs'
+
+export default function Component() {
+  const { user, isLoaded, isSignedIn } = useUser()
+  
+  // Sempre verificar se está carregado e autenticado
+  if (!isLoaded || !isSignedIn) {
+    return <div>Loading...</div>
+  }
+  
+  // Usar user.id como userId nas chamadas à API
+}
+```
+
+### 6. Proibições Absolutas
+
+#### ❌ **NUNCA** faça isto:
+- Retornar dados sem filtrar por userId
+- Confiar em dados do frontend para validação de propriedade
+- Usar parâmetros de URL como userId sem validação
+- Expor dados de outros usuários em responses
+- Permitir operações sem autenticação
+
+#### ❌ **Exemplos do que NÃO fazer:**
+```typescript
+// ERRADO - Pega userId do body/params sem validação
+const { userId } = req.body  // ❌ Pode ser falsificado
+
+// ERRADO - Query sem filtro de userId
+const data = await db.select().from(tasksTable)  // ❌ Expõe dados de todos
+
+// ERRADO - Confiar no frontend
+const userId = searchParams.get('userId')  // ❌ Pode ser manipulado
+```
+
+### 7. Padrão Correto para API Routes
+
+```typescript
+import { auth } from '@clerk/nextjs/server'
+import { db } from '@/db'
+import { habitPlansTable } from '@/db/schema'
+import { eq, and } from 'drizzle-orm'
+
+export async function GET() {
+  try {
+    // 1. SEMPRE verificar autenticação
+    const { userId } = await auth()
+    if (!userId) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    // 2. SEMPRE filtrar por userId
+    const plans = await db.select()
+      .from(habitPlansTable)  
+      .where(eq(habitPlansTable.userId, userId))
+
+    return Response.json(plans)
+  } catch (error) {
+    console.error('Error:', error)
+    return Response.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const { userId } = await auth()
+    if (!userId) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const body = await request.json()
+    const { title, description } = body
+
+    // 3. SEMPRE definir userId ao criar
+    const newPlan = await db.insert(habitPlansTable).values({
+      userId,  // ← OBRIGATÓRIO do Clerk
+      title,
+      description
+    }).returning()
+
+    return Response.json(newPlan[0])
+  } catch (error) {
+    console.error('Error:', error)
+    return Response.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    const { userId } = await auth()
+    if (!userId) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const body = await request.json()
+    const { id, title } = body
+
+    // 4. SEMPRE verificar propriedade antes de atualizar
+    const existingPlan = await db.select()
+      .from(habitPlansTable)
+      .where(and(
+        eq(habitPlansTable.id, id),
+        eq(habitPlansTable.userId, userId)  // ← CRÍTICO
+      ))
+      .limit(1)
+
+    if (existingPlan.length === 0) {
+      return Response.json({ error: 'Not found' }, { status: 404 })
+    }
+
+    const updatedPlan = await db.update(habitPlansTable)
+      .set({ title, updatedAt: new Date() })
+      .where(and(
+        eq(habitPlansTable.id, id),
+        eq(habitPlansTable.userId, userId)  // ← Dupla verificação
+      ))
+      .returning()
+
+    return Response.json(updatedPlan[0])
+  } catch (error) {
+    console.error('Error:', error)
+    return Response.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
+```
+
+### 8. Testes de Segurança
+
+Sempre testar:
+- ✅ Usuário não autenticado recebe 401
+- ✅ Usuário não consegue ver dados de outros usuários  
+- ✅ Usuário não consegue modificar dados de outros usuários
+- ✅ Tokens inválidos são rejeitados
+
+## Resumo das Regras Críticas
+
+1. **TODA** API route deve ter `auth()` check
+2. **TODA** query deve filtrar por `userId` 
+3. **NUNCA** confie em dados do frontend para userId
+4. **SEMPRE** verifique propriedade antes de UPDATE/DELETE
+5. **SEMPRE** use `userId` do Clerk, nunca do request
+6. **SEMPRE** retorne 401 para não autenticados
+7. **SEMPRE** retorne 404 para recursos que não pertencem ao usuário
+
+**A segurança dos dados dos usuários é PRIORIDADE MÁXIMA.**

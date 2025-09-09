@@ -1,0 +1,59 @@
+---
+alwaysApply: true
+---
+# Regras para shadcn/ui
+
+Este projeto utiliza **shadcn/ui** para todos os elementos de interface do usuário.
+
+## Inicialização do shadcn/ui
+
+Se o shadcn/ui não estiver inicializado no projeto, use o seguinte comando:
+
+```bash
+npx shadcn@latest init
+```
+
+## Instalação de Componentes
+
+Para instalar componentes específicos do shadcn/ui, use o comando:
+
+```bash
+npx shadcn@latest add [nome-do-componente]
+```
+
+### Exemplos de instalação de componentes:
+
+- **Button**: `npx shadcn@latest add button`
+- **Input**: `npx shadcn@latest add input`
+- **Card**: `npx shadcn@latest add card`
+- **Dialog**: `npx shadcn@latest add dialog`
+- **Form**: `npx shadcn@latest add form`
+- **Table**: `npx shadcn@latest add table`
+- **Select**: `npx shadcn@latest add select`
+- **Dropdown Menu**: `npx shadcn@latest add dropdown-menu`
+
+## Diretrizes de Uso
+
+1. **Sempre use componentes do shadcn/ui** para elementos de interface
+2. **Não crie componentes de UI customizados** se existir uma alternativa no shadcn/ui
+3. **Importe corretamente** os componentes do diretório `@/components/ui/`
+4. **Mantenha a consistência** visual usando apenas componentes do shadcn/ui
+5. **Verifique a documentação** oficial em [ui.shadcn.com](https://ui.shadcn.com) para uso correto
+
+## Estrutura de Componentes
+
+Os componentes do shadcn/ui ficam localizados em:
+- `src/components/ui/` - Componentes base do shadcn/ui
+- `src/lib/utils.ts` - Utilitários para classes CSS (cn function)
+
+## Exemplo de Importação
+
+```tsx
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+```
+
+## Verificação de Instalação
+
+Antes de usar um componente, verifique se ele está instalado. Se não estiver, execute o comando de instalação correspondente.
